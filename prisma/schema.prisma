@@ -1,0 +1,139 @@
+// Time-series stockpile PoC.
+// Source of truth = MaterialTransaction (append log, soft-delete, backdatable timestamp).
+// Aggregate layer (flow_bucket / stock_bucket / bucket_config) is created via raw-SQL
+// migrations (not modelled here) because the queries need date_bin / window functions.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --- Local dimension tables (federated/external in the real system; local here for the demo) ---
+
+model Site {
+  id         String      @id @default(uuid())
+  name       String
+  createdAt  DateTime    @default(now())
+  zones      Zone[]
+  stockpiles Stockpile[]
+}
+
+model Zone {
+  id         String      @id @default(uuid())
+  siteId     String
+  site       Site        @relation(fields: [siteId], references: [id])
+  name       String
+  createdAt  DateTime    @default(now())
+  stockpiles Stockpile[]
+
+  @@index([siteId])
+}
+
+model Material {
+  id          String      @id @default(uuid())
+  name        String
+  displayUnit String      @default("tonne")
+  createdAt   DateTime    @default(now())
+  stockpiles  Stockpile[]
+}
+
+// --- A "pile" = unique (site, material, zone) ---
+
+model Stockpile {
+  id                String                @id @default(uuid())
+  siteId            String
+  site              Site                  @relation(fields: [siteId], references: [id])
+  zoneId            String
+  zone              Zone                  @relation(fields: [zoneId], references: [id])
+  materialVariantId String
+  material          Material              @relation(fields: [materialVariantId], references: [id])
+  createdAt         DateTime              @default(now())
+  transactions      MaterialTransaction[]
+
+  @@unique([siteId, materialVariantId, zoneId], name: "unique_stockpile")
+}
+
+// --- The transaction log ---
+
+model MaterialTransaction {
+  id          String    @id @default(uuid())
+  stockpileId String
+  stockpile   Stockpile @relation(fields: [stockpileId], references: [id])
+
+  // Column names mirror vce-service-site-stockpile's MaterialTransaction so the
+  // rebuild SQL reads the real table verbatim.
+  siteId     String
+  zoneId     String
+  materialId String
+
+  transactionType String // PRODUCTION | SOURCEMATERIAL | DELIVERY | INVENTORY_CHECK | LOAD_IN | MOVEMENT_FROM | MOVEMENT_TO
+  amount          Float // kg, signed (outflows negative). 0 for INVENTORY_CHECK.
+
+  // INVENTORY_CHECK (adjustment): sets an ABSOLUTE stock level at `timestamp`.
+  modifiedAmount Float?
+
+  timestamp DateTime // business time; may be backdated
+  deleted   Boolean  @default(false)
+  comment   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([stockpileId, timestamp])
+  @@index([materialId, timestamp])
+  @@index([stockpileId, transactionType, timestamp])
+}
+
+// --- Aggregate layer ---
+// These tables are populated/queried with raw SQL (date_bin, window functions),
+// but modelled here for type-safety and schema visibility. @@map keeps the
+// snake_case table/column names the raw rebuild SQL uses.
+
+model FlowBucket {
+  stockpileId       String    @map("stockpile_id")
+  materialId        String    @map("material_id")
+  siteId            String    @map("site_id")
+  zoneId            String    @map("zone_id")
+  bucketStart       DateTime  @map("bucket_start") @db.Timestamptz(6)
+  transactionType   String    @map("transaction_type")
+  sumKg             Float     @default(0) @map("sum_kg") // signed (DELIVERY negative)
+  txCount           Int       @default(0) @map("tx_count")
+  // per-transaction amount stats (low/high/avg to mirror the stock candle's vocabulary)
+  lowKg             Float?    @map("low_kg")
+  highKg            Float?    @map("high_kg")
+  avgKg             Float?    @map("avg_kg")
+  firstTxTs         DateTime? @map("first_tx_ts") @db.Timestamptz(6)
+  lastTxTs          DateTime? @map("last_tx_ts") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@id([stockpileId, bucketStart, transactionType], map: "flow_bucket_pkey")
+  @@index([materialId, transactionType, bucketStart], map: "idx_flow_mat_type_start")
+  @@index([materialId, zoneId, bucketStart], map: "idx_flow_mat_zone_start")
+  @@map("flow_bucket")
+}
+
+model StockBucket {
+  stockpileId       String   @map("stockpile_id")
+  materialId        String   @map("material_id")
+  siteId            String   @map("site_id")
+  zoneId            String   @map("zone_id")
+  bucketStart       DateTime @map("bucket_start") @db.Timestamptz(6)
+  openKg     Float    @map("open_kg")
+  highKg     Float    @map("high_kg")
+  lowKg      Float    @map("low_kg")
+  closeKg    Float    @map("close_kg")
+  avgKg      Float    @map("avg_kg") // time-weighted later; simple avg for now
+  hasCheckpoint     Boolean  @default(false) @map("has_checkpoint")
+  // [{ timestamp, fromKg, toKg, deltaKg }] for every INVENTORY_CHECK in the bucket
+  adjustments       Json?    @map("adjustments")
+  updatedAt         DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@id([stockpileId, bucketStart], map: "stock_bucket_pkey")
+  @@index([stockpileId, bucketStart(sort: Desc)], map: "idx_stock_sp_start_desc")
+  @@index([materialId, zoneId, bucketStart], map: "idx_stock_mat_zone_start")
+  @@map("stock_bucket")
+}

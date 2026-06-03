@@ -1,0 +1,6 @@
+dist
+coverage
+node_modules
+benchmark-results
+prisma/migrations
+src/schema.gql

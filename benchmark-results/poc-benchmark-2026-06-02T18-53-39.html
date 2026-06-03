@@ -1,0 +1,33 @@
+<!doctype html><html><head><meta charset="utf-8"><title>pocTimeSeries Benchmark — 50,012,920 transactions</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+ body{font:14px/1.5 -apple-system,system-ui,sans-serif;margin:40px;color:#1a1a1a;max-width:900px}
+ h1{font-size:20px} h2{font-size:15px;margin-top:32px;color:#444}
+ table{border-collapse:collapse;width:100%;margin:12px 0} th,td{border-bottom:1px solid #eee;padding:8px 10px;text-align:left}
+ th{color:#666;font-weight:600;font-size:12px;text-transform:uppercase}
+ td.num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600} td.detail{color:#777}
+ .meta{color:#888;font-size:13px} .ok{color:#0a7} .note{background:#f6f8fa;border-left:3px solid #ccc;padding:10px 14px;color:#555;margin-top:24px}
+ canvas{margin:10px 0}
+</style></head><body>
+<h1>pocTimeSeries Benchmark — 50,012,920 transactions</h1>
+<p class="meta">Generated 2026-06-02T18:53:39.396+02:00 · resolution 1h · 39,765,429 flow + 28,544,573 stock buckets · drift <span class="ok">0 (exact)</span></p>
+<h2>Results</h2>
+<table><thead><tr><th>Operation</th><th class="num">Time</th><th>Detail</th></tr></thead><tbody><tr><td>Full rebuild — total (last run)</td><td class="num">575.85 s</td><td class="detail">39,765,429 flow + 28,544,573 stock rows</td></tr>
+<tr><td>currentStock (1 material)</td><td class="num">993 ms</td><td class="detail">latest bucket per pile</td></tr>
+<tr><td>flowSeries (MONTH, 3y, 2 types)</td><td class="num">962 ms</td><td class="detail">per-type rollup</td></tr>
+<tr><td>stockSeries (MONTH, 3y)</td><td class="num">5.91 s</td><td class="detail">OHLC candle + carry-forward</td></tr>
+<tr><td>flowSeries (DAY, 3y, 2 types)</td><td class="num">1.01 s</td><td class="detail">per-type rollup</td></tr>
+<tr><td>stockSeries (DAY, 3y)</td><td class="num">5.76 s</td><td class="detail">OHLC candle + carry-forward</td></tr>
+<tr><td>Incremental edit — server recompute</td><td class="num">3.25 s</td><td class="detail">1 pile, 18893 buckets re-derived</td></tr>
+<tr><td>Incremental edit — round-trip</td><td class="num">3.29 s</td><td class="detail">insert + recompute + return</td></tr>
+<tr><td>verifyStock (all piles, vs raw log)</td><td class="num">48.88 s</td><td class="detail">1522 piles · 0 mismatches · maxΔ 0 kg</td></tr></tbody></table>
+<h2>Read latency (lower is better)</h2>
+<canvas id="c" height="120"></canvas>
+<div class="note">Bucket resolution 1h. Reads are served from pre-aggregated buckets; <code>currentStock</code> is a latest-bucket lookup; <code>stockSeries</code> does per-pile carry-forward. Drift is measured against an independent ground truth recomputed from the raw log. Full-rebuild uses a staging-swap (build index-free → bulk index → atomic rename).</div>
+<script>
+new Chart(document.getElementById('c'),{type:'bar',
+ data:{labels:["currentStock (1 material)","flowSeries (MONTH, 3y, 2 types)","stockSeries (MONTH, 3y)","flowSeries (DAY, 3y, 2 types)","stockSeries (DAY, 3y)","Incremental edit — server recompute","Incremental edit — round-trip","verifyStock (all piles, vs raw log)"],
+ datasets:[{label:'ms',data:[993,962,5907,1010,5761,3253,3294,48875],backgroundColor:'#4c8bf5'}]},
+ options:{indexAxis:'y',plugins:{legend:{display:false}},scales:{x:{title:{display:true,text:'milliseconds'}}}}});
+</script>
+</body></html>

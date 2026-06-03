@@ -1,0 +1,272 @@
+# ------------------------------------------------------
+# THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
+# ------------------------------------------------------
+
+"""Active bucket config + rebuild freshness."""
+type BucketInfo {
+  """Last full-rebuild duration (ms)."""
+  lastRebuildMs: Float
+  lastRebuiltAt: DateTime
+  rebuilding: Boolean!
+  resolution: String!
+}
+
+type CurrentStockEntry {
+  materialId: ID!
+  stockTonnes: Float!
+}
+
+"""
+A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date-time format.
+"""
+scalar DateTime
+
+type FlowPoint {
+  """Local-timezone bucket start (UTC instant)."""
+  bucketStart: DateTime!
+  txCount: Int!
+
+  """Magnitude moved in this bucket (tonnes)."""
+  valueTonnes: Float!
+}
+
+"""A flow series for one material + one transaction type."""
+type FlowSeries {
+  materialId: ID!
+  points: [FlowPoint!]!
+  transactionType: TransactionType!
+}
+
+type GenerateBucketsResult {
+  """Rows written to flow_bucket."""
+  flowBucketRows: Int!
+
+  """Milliseconds spent building flow_bucket."""
+  flowMs: Float!
+
+  """Active bucket resolution, e.g. "1h"."""
+  resolution: String!
+
+  """Rows written to stock_bucket."""
+  stockBucketRows: Int!
+
+  """Milliseconds spent building stock_bucket."""
+  stockMs: Float!
+
+  """Number of stockpiles in the system."""
+  stockpiles: Int!
+
+  """Total rebuild time in milliseconds."""
+  totalMs: Float!
+
+  """Non-deleted transactions folded into buckets."""
+  transactionsProcessed: Int!
+}
+
+"""Result of an ingest mutation + the scoped recompute it triggered."""
+type IngestResult {
+  """Current stock for the pile (latest bucket close) after recompute."""
+  currentStockKg: Float!
+  flowBucketRows: Int!
+
+  """Single-stockpile recompute time (ms)."""
+  recomputeMs: Float!
+  stockBucketRows: Int!
+  stockpileId: ID!
+  transactionId: ID
+}
+
+input InsertTransactionInput {
+  """Magnitude in kg; sign is applied by type (DELIVERY stored negative)."""
+  amount: Float!
+  comment: String
+  stockpileId: ID!
+
+  """Business time (UTC); may be backdated."""
+  timestamp: DateTime!
+  transactionType: TransactionType!
+}
+
+type Mutation {
+  """Soft-delete a transaction and recompute its stockpile."""
+  deleteTransaction(id: ID!): IngestResult!
+
+  """Rebuild all flow/stock buckets from the transaction log."""
+  generateBuckets: GenerateBucketsResult!
+
+  """
+  Insert a production/source/delivery transaction (may be backdated) and recompute its stockpile.
+  """
+  insertTransaction(input: InsertTransactionInput!): IngestResult!
+
+  """
+  Record an inventory-check adjustment (absolute stock at a timestamp) and recompute forward.
+  """
+  recordAdjustment(input: RecordAdjustmentInput!): IngestResult!
+
+  """
+  Update a transaction (amount/absoluteKg/timestamp/comment) and recompute its stockpile.
+  """
+  updateTransaction(input: UpdateTransactionInput!): IngestResult!
+}
+
+type Query {
+  """Active bucket config and rebuild freshness."""
+  bucketInfo: BucketInfo!
+
+  """Active bucket resolution and rebuild status."""
+  bucketStatus: String!
+
+  """Current stock per material (latest bucket close, summed across piles)."""
+  currentStock(materialIds: [ID!]!, stockpileIds: [ID!], zoneIds: [ID!]): [CurrentStockEntry!]!
+
+  """Flow chart: production/source/delivery magnitudes per material+type."""
+  flowSeries(
+    from: DateTime!
+
+    """Materials to return (one series per material+type)."""
+    materialIds: [ID!]!
+    resolution: Resolution!
+    stockpileIds: [ID!]
+
+    """IANA timezone for bucketing."""
+    timezone: String! = "UTC"
+    to: DateTime!
+
+    """Flow types to include."""
+    types: [TransactionType!]!
+    zoneIds: [ID!]
+  ): [FlowSeries!]!
+
+  """Stored stock candles for a stockpile, oldest first."""
+  stockBuckets(stockpileId: ID!): [StockBucketCandle!]!
+
+  """Stock chart: OHLC stock candle per material (with adjustments)."""
+  stockSeries(
+    from: DateTime!
+    materialIds: [ID!]!
+    resolution: Resolution!
+    stockpileIds: [ID!]
+
+    """IANA timezone for bucketing."""
+    timezone: String! = "UTC"
+    to: DateTime!
+    zoneIds: [ID!]
+  ): [StockSeries!]!
+
+  """Verify buckets against the raw log; reports drift beyond toleranceKg."""
+  verifyStock(materialIds: [ID!], stockpileIds: [ID!], toleranceKg: Float! = 1, zoneIds: [ID!]): StockVerification!
+}
+
+input RecordAdjustmentInput {
+  """Absolute stock level (kg) at the timestamp."""
+  absoluteKg: Float!
+  comment: String
+  stockpileId: ID!
+
+  """Business time (UTC) the count applies to; may be backdated."""
+  timestamp: DateTime!
+}
+
+"""Bucket rollup unit (applied in the customer timezone via date_trunc)."""
+enum Resolution {
+  DAY
+  HOUR
+  MONTH
+  QUARTER
+  WEEK
+  YEAR
+}
+
+"""An inventory-check adjustment within a bucket (for tooltips)."""
+type StockAdjustment {
+  """toKg − fromKg (size of the correction)."""
+  deltaKg: Float!
+
+  """Computed stock immediately before the count."""
+  fromKg: Float!
+
+  """Adjustment business time (UTC ISO)."""
+  timestamp: String!
+
+  """Absolute stock the count set."""
+  toKg: Float!
+}
+
+"""OHLC stock candle for one pile in one bucket."""
+type StockBucketCandle {
+  """Adjustments (inventory checks) in this bucket, oldest first."""
+  adjustments: [StockAdjustment!]
+  avg: Float!
+  bucketStart: DateTime!
+  close: Float!
+  hasCheckpoint: Boolean!
+  high: Float!
+  low: Float!
+  open: Float!
+}
+
+"""A pile where bucket-derived stock disagrees with the log."""
+type StockDriftSample {
+  """Current stock from the latest bucket (kg)."""
+  bucketKg: Float!
+
+  """bucketKg − truthKg."""
+  deltaKg: Float!
+  stockpileId: ID!
+
+  """Independent ground-truth from the raw log (kg)."""
+  truthKg: Float!
+}
+
+"""OHLC stock candle point (tonnes); summed across in-scope piles."""
+type StockPoint {
+  """Adjustments in this bucket (kg), oldest first — for tooltips."""
+  adjustments: [StockAdjustment!]
+
+  """Local-timezone bucket start (UTC instant)."""
+  bucketStart: DateTime!
+  closeTonnes: Float!
+  highTonnes: Float!
+  lowTonnes: Float!
+  openTonnes: Float!
+}
+
+"""A stock series for one material."""
+type StockSeries {
+  materialId: ID!
+  points: [StockPoint!]!
+}
+
+"""Result of verifying buckets against the raw transaction log."""
+type StockVerification {
+  checked: Int!
+
+  """Largest absolute drift found (kg)."""
+  maxDeltaKg: Float!
+  mismatches: Int!
+
+  """Worst offenders (capped)."""
+  samples: [StockDriftSample!]!
+}
+
+"""PRODUCTION | SOURCEMATERIAL | DELIVERY | INVENTORY_CHECK"""
+enum TransactionType {
+  DELIVERY
+  INVENTORY_CHECK
+  PRODUCTION
+  SOURCEMATERIAL
+}
+
+input UpdateTransactionInput {
+  """New absolute level (kg) — only for INVENTORY_CHECK rows."""
+  absoluteKg: Float
+
+  """New magnitude (kg); sign applied by type. Ignored for INVENTORY_CHECK."""
+  amount: Float
+  comment: String
+  id: ID!
+
+  """New business time (UTC)."""
+  timestamp: DateTime
+}
